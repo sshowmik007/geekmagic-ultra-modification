@@ -29,6 +29,7 @@ export function createInitialState() {
         "Now Playing",
         "Focus Timer",
         "Notifications & Diagnostics",
+        "PC Hardware Monitor",
       ],
       nightMode: {
         enabled: true,
@@ -61,6 +62,15 @@ export function createInitialState() {
       sourceLabel: "No verified provider source",
       observedAt: null,
     },
+    pcMetrics: {
+      telemetryState: "unavailable",
+      observedAt: null,
+      hostname: null,
+      cpu: { name: null, temperature: null, usage: null },
+      gpu: { name: null, temperature: null, usage: null, memoryUsage: null },
+      memory: { totalGB: null, usedGB: null, usage: null },
+      battery: { percentage: null, charging: null },
+    },
     prayer: {
       enabled: true,
       city: "Unavailable",
@@ -77,6 +87,11 @@ export function createInitialState() {
     weather: {
       city: "Unavailable",
       cityId: "",
+      temperature: null,
+      humidity: null,
+      condition: "Unavailable",
+      windSpeed: null,
+      sunset: "--",
       tempUnit: "°C",
       windSpeedUnit: "m/s",
       pressureUnit: "hPa",

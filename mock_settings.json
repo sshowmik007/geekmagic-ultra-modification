@@ -13,7 +13,8 @@
       "Network Health Monitor",
       "Now Playing",
       "Focus Timer",
-      "Notifications & Diagnostics"
+      "Notifications & Diagnostics",
+      "PC Hardware Monitor"
     ],
     "nightMode": {
       "enabled": true,
@@ -44,6 +45,32 @@
     "observedAt": null,
     "sessionWindowMinutes": 300,
     "weeklyWindowMinutes": 10080
+  },
+  "pcMetrics": {
+    "version": 1,
+    "timestamp": null,
+    "hostname": null,
+    "telemetryState": "unavailable",
+    "cpu": {
+      "name": null,
+      "temperature": null,
+      "usage": null
+    },
+    "gpu": {
+      "name": null,
+      "temperature": null,
+      "usage": null,
+      "memoryUsage": null
+    },
+    "memory": {
+      "totalGB": null,
+      "usedGB": null,
+      "usage": null
+    },
+    "battery": {
+      "percentage": null,
+      "charging": null
+    }
   },
   "weather": {
     "city": "Dhaka",

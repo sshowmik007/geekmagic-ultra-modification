@@ -41,6 +41,17 @@ export const api = {
     }
   },
 
+  async getPcMetrics() {
+    if (!isHttp) return null;
+    try {
+      const res = await fetch("/api/pc-metrics");
+      if (!res.ok) throw new Error("PC metrics fetch failed");
+      return await res.json();
+    } catch (e) {
+      return null;
+    }
+  },
+
   async saveSettings(settings) {
     if (!isHttp) return { success: false, error: "Open the dashboard over HTTP to reach the SmallTV device." };
     try {

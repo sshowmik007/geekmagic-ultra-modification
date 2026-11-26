@@ -54,6 +54,7 @@ let defaultMockSettings = {
       "Now Playing",
       "Focus Timer",
       "Notifications & Diagnostics",
+      "PC Hardware Monitor",
     ],
     nightMode: {
       enabled: true,
@@ -81,6 +82,16 @@ let defaultMockSettings = {
     tokensPerSec: 0,
     lastSync: "Just now",
     isLaptopOnline: true,
+  },
+  pcMetrics: {
+    version: 1,
+    timestamp: null,
+    hostname: null,
+    telemetryState: "unavailable",
+    cpu: { name: null, temperature: null, usage: null },
+    gpu: { name: null, temperature: null, usage: null, memoryUsage: null },
+    memory: { totalGB: null, usedGB: null, usage: null },
+    battery: { percentage: null, charging: null },
   },
   weather: {
     city: "Dhaka",
@@ -130,6 +141,7 @@ if (fs.existsSync(MOCK_STORAGE_FILE)) {
       time: { ...defaultMockSettings.time, ...(saved.time || {}) },
       network: { ...defaultMockSettings.network, ...(saved.network || {}) },
       media: { ...defaultMockSettings.media, ...(saved.media || {}) },
+      pcMetrics: { ...defaultMockSettings.pcMetrics, ...(saved.pcMetrics || {}) },
     };
   } catch (e) {
     console.warn("Failed to load mock_settings.json, using defaults.");
@@ -410,6 +422,7 @@ export function createServer() {
               network: { ...mockSettings.network, ...(data.network || {}) },
               media: { ...mockSettings.media, ...(data.media || {}) },
               tokens: { ...mockSettings.tokens, ...(data.tokens || {}) },
+              pcMetrics: { ...mockSettings.pcMetrics, ...(data.pcMetrics || {}) },
             };
             persistSettings();
             res.writeHead(200);
@@ -445,6 +458,32 @@ export function createServer() {
             persistSettings();
             res.writeHead(200);
             res.end(JSON.stringify({ success: true, message: "Tokens updated." }));
+          } catch {
+            res.writeHead(400);
+            res.end(JSON.stringify({ error: "Invalid JSON format" }));
+          }
+        });
+        return;
+      }
+
+      // 3e. GET /api/pc-metrics
+      if (req.method === "GET" && pathname === "/api/pc-metrics") {
+        res.writeHead(200);
+        res.end(JSON.stringify(mockSettings.pcMetrics || defaultMockSettings.pcMetrics));
+        return;
+      }
+
+      // 3f. POST /api/pc-metrics (hardware relay stream)
+      if (req.method === "POST" && pathname === "/api/pc-metrics") {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        req.on("end", () => {
+          try {
+            const data = JSON.parse(body);
+            mockSettings.pcMetrics = { ...mockSettings.pcMetrics, ...data };
+            persistSettings();
+            res.writeHead(200);
+            res.end(JSON.stringify({ success: true, message: "PC metrics updated." }));
           } catch {
             res.writeHead(400);
             res.end(JSON.stringify({ error: "Invalid JSON format" }));

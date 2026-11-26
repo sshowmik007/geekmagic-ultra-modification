@@ -1768,3 +1768,9 @@
 .focus-ring { display: grid; place-items: center; width: 124px; height: 124px; margin: 12px auto; border: 5px solid #f59e0b; border-radius: 50%; box-shadow: inset 0 0 0 8px #172033; }
 .focus-ring strong { font-size: 24px; }.focus-ring span { color: #fbbf24; font-size: 8px; letter-spacing: .12em; }
 .diagnostics-theme .feature-value { color: #34d399; font-size: 22px; }
+.pc-hardware-theme { padding: 12px; }
+.pc-hardware-theme .tag-badge { float: right; color: #34d399; border-color: rgba(52,211,153,.35); background: rgba(52,211,153,.12); }
+.pc-metric-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+.pc-metric-card { min-width: 0; padding: 7px; border: 1px solid rgba(56,189,248,.2); border-radius: 7px; background: #182130; }
+.pc-metric-card span, .pc-metric-card small { display: block; color: #94a3b8; font-size: 7px; letter-spacing: .08em; }
+.pc-metric-card strong { display: block; margin: 4px 0; color: #f8fafc; font-size: 17px; line-height: 1; }

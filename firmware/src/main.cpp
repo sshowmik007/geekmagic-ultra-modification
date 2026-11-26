@@ -121,6 +121,23 @@ struct TokenUsage
   unsigned long lastSyncMillis = 0;
 } tokenCache;
 
+// Latest Windows PC hardware snapshot. Negative values mean unavailable.
+struct PcMetrics
+{
+  char hostname[32] = "";
+  char telemetryState[16] = "unavailable";
+  unsigned long observedAt = 0;
+  float cpuTemperature = -1;
+  float cpuUsage = -1;
+  float gpuTemperature = -1;
+  float gpuUsage = -1;
+  float gpuMemoryUsage = -1;
+  float ramUsage = -1;
+  float batteryPercentage = -1;
+  bool charging = false;
+  unsigned long lastSyncMillis = 0;
+} pcMetrics;
+
 const char *const allThemes[] = {
     "Weather & Prayer Station",
     "Editorial Weather Clock",
@@ -132,8 +149,9 @@ const char *const allThemes[] = {
     "Network Health Monitor",
     "Now Playing",
     "Focus Timer",
-    "Notifications & Diagnostics"};
-const int NUM_THEMES = 11;
+    "Notifications & Diagnostics",
+    "PC Hardware Monitor"};
+const int NUM_THEMES = 12;
 
 // Live prayer times cache (Dhaka defaults)
 struct PrayerTimes
@@ -153,12 +171,14 @@ unsigned long lastPrayerSyncMillis = 0;
 // Live weather cache
 struct WeatherData
 {
-  int temp = 28;
-  int humidity = 64;
-  float windSpeed = 2.4;
-  char condition[32] = "Broken clouds";
-  char sunset[8] = "17:27";
+  int temp = -1;
+  int humidity = -1;
+  float windSpeed = -1;
+  char condition[32] = "Unavailable";
+  char sunset[8] = "--";
 } weatherCache;
+
+unsigned long lastWeatherAttemptMillis = 0;
 
 unsigned long lastTick = 0;
 int lastRenderedMinute = -1;
@@ -194,6 +214,8 @@ void loadConfig()
           deviceConfig.switchInterval = max(5, (int)doc["switchInterval"]);
         if (doc["city"].is<const char *>())
           strlcpy(deviceConfig.city, doc["city"], sizeof(deviceConfig.city));
+        if (doc["weatherApiKey"].is<const char *>())
+          strlcpy(deviceConfig.weatherApiKey, doc["weatherApiKey"], sizeof(deviceConfig.weatherApiKey));
         if (doc["tempUnit"].is<const char *>())
           strlcpy(deviceConfig.tempUnit, doc["tempUnit"], sizeof(deviceConfig.tempUnit));
         if (doc["hourFormat"].is<const char *>())
@@ -245,6 +267,7 @@ void saveConfig()
     doc["autoSwitch"] = deviceConfig.autoSwitch;
     doc["switchInterval"] = deviceConfig.switchInterval;
     doc["city"] = deviceConfig.city;
+    doc["weatherApiKey"] = deviceConfig.weatherApiKey;
     doc["tempUnit"] = deviceConfig.tempUnit;
     doc["hourFormat"] = deviceConfig.hourFormat;
     doc["dateFormat"] = deviceConfig.dateFormat;
@@ -699,7 +722,10 @@ void renderThemePrayerWeather()
   tft.drawString(weatherCache.condition, 12, 152, 2);
 
   char tempBuf[12];
-  snprintf(tempBuf, sizeof(tempBuf), "%d C", weatherCache.temp);
+  if (weatherCache.temp < 0)
+    strlcpy(tempBuf, "N/A", sizeof(tempBuf));
+  else
+    snprintf(tempBuf, sizeof(tempBuf), "%d C", weatherCache.temp);
   char sunsetDisplay[8];
   formatPrayerTime(weatherCache.sunset, sunsetDisplay, sizeof(sunsetDisplay));
   tft.setTextDatum(TR_DATUM);
@@ -728,7 +754,10 @@ void renderThemePrayerWeather()
   tft.drawString(tempBuf, columns[0], 200, 2);
 
   char humidityBuf[12];
-  snprintf(humidityBuf, sizeof(humidityBuf), "%d%%", weatherCache.humidity);
+  if (weatherCache.humidity < 0)
+    strlcpy(humidityBuf, "N/A", sizeof(humidityBuf));
+  else
+    snprintf(humidityBuf, sizeof(humidityBuf), "%d%%", weatherCache.humidity);
   tft.setTextColor(0x7E1F, TFT_BLACK);
   tft.drawString(humidityBuf, columns[1], 200, 2);
 
@@ -778,14 +807,15 @@ void renderThemeEditorialClock()
 
   tft.setTextDatum(TL_DATUM);
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawString("28", 68, 160, 6);
+  tft.drawString(weatherCache.temp < 0 ? "N/A" : String(weatherCache.temp), 68, 160, weatherCache.temp < 0 ? 4 : 6);
   tft.drawString("C", 128, 162, 2);
 
   tft.setTextColor(0xCE79, TFT_BLACK);
-  tft.drawString("Dhaka . Clear Sky", 68, 195, 2);
+  tft.drawString(String(deviceConfig.city) + " . " + weatherCache.condition, 68, 195, 2);
 
   tft.setTextColor(0x7BEF, TFT_BLACK);
-  tft.drawString("HUM 64%  WIND 2.4m/s", 68, 215, 1);
+  String weatherDetail = weatherCache.humidity < 0 ? "HUM N/A  WIND N/A" : "HUM " + String(weatherCache.humidity) + "%  WIND " + String(weatherCache.windSpeed, 1) + "m/s";
+  tft.drawString(weatherDetail, 68, 215, 1);
 }
 
 // -------------------------------------------------------------
@@ -1572,6 +1602,54 @@ bool refreshPrayerTimes()
   return true;
 }
 
+void fetchWeather()
+{
+  if (WiFi.status() != WL_CONNECTED || strlen(deviceConfig.weatherApiKey) == 0 || strlen(deviceConfig.city) == 0)
+    return;
+
+  String city = deviceConfig.city;
+  city.replace(" ", "%20");
+  String url = "https://api.openweathermap.org/data/2.5/weather?q=" + city + "&appid=" + String(deviceConfig.weatherApiKey) + "&units=metric";
+  BearSSL::WiFiClientSecure client;
+  client.setInsecure();
+  client.setBufferSizes(512, 512);
+  HTTPClient http;
+  http.setTimeout(6000);
+  http.useHTTP10(true);
+  if (!http.begin(client, url))
+    return;
+
+  int status = http.GET();
+  if (status != HTTP_CODE_OK)
+  {
+    http.end();
+    return;
+  }
+
+  JsonDocument doc;
+  DeserializationError error = deserializeJson(doc, http.getStream());
+  http.end();
+  if (error)
+    return;
+
+  if (!doc["main"]["temp"].isNull()) weatherCache.temp = (int)round(doc["main"]["temp"].as<float>());
+  if (!doc["main"]["humidity"].isNull()) weatherCache.humidity = doc["main"]["humidity"].as<int>();
+  if (!doc["wind"]["speed"].isNull()) weatherCache.windSpeed = doc["wind"]["speed"].as<float>();
+  if (doc["weather"][0]["description"].is<const char *>())
+  {
+    String description = doc["weather"][0]["description"].as<const char *>();
+    description.toUpperCase();
+    strlcpy(weatherCache.condition, description.c_str(), sizeof(weatherCache.condition));
+  }
+  if (!doc["sys"]["sunset"].isNull())
+  {
+    time_t sunsetEpoch = doc["sys"]["sunset"].as<time_t>();
+    struct tm *sunsetTime = localtime(&sunsetEpoch);
+    if (sunsetTime)
+      snprintf(weatherCache.sunset, sizeof(weatherCache.sunset), "%02d:%02d", sunsetTime->tm_hour, sunsetTime->tm_min);
+  }
+}
+
 // THEME 6: Photo Frame & Ambient Album (240x240 ST7789 Direct Stream)
 void renderThemePhotoAlbum()
 {
@@ -1806,6 +1884,52 @@ void renderThemeFeatureCard()
   }
 }
 
+String pcMetricText(float value, const char *suffix)
+{
+  if (value < 0)
+    return "N/A";
+  return String(value, value >= 100 ? 0 : 1) + suffix;
+}
+
+void renderThemePcMonitor()
+{
+  if (!partialThemeRefresh)
+    tft.fillScreen(TFT_BLACK);
+
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(0x7DFF, TFT_BLACK);
+  tft.drawString("PC HARDWARE", 12, 10, 2);
+  tft.setTextDatum(TR_DATUM);
+  tft.setTextColor(strcmp(pcMetrics.telemetryState, "live") == 0 ? 0x07E0 : 0xFBE0, TFT_BLACK);
+  tft.drawString(strcmp(pcMetrics.telemetryState, "live") == 0 ? "LIVE" : "OFFLINE", 228, 10, 2);
+
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.drawString(strlen(pcMetrics.hostname) > 0 ? pcMetrics.hostname : "NO COMPUTER", 12, 30, 2);
+
+  tft.fillRoundRect(10, 54, 106, 72, 8, 0x18E3);
+  tft.fillRoundRect(124, 54, 106, 72, 8, 0x18E3);
+  tft.setTextColor(0x7DFF, 0x18E3);
+  tft.drawString("CPU", 18, 62, 2);
+  tft.drawString("GPU", 132, 62, 2);
+  tft.setTextColor(TFT_WHITE, 0x18E3);
+  tft.drawString(pcMetricText(pcMetrics.cpuTemperature, "C"), 18, 84, 4);
+  tft.drawString(pcMetricText(pcMetrics.gpuTemperature, "C"), 132, 84, 4);
+  tft.setTextColor(0xBDF7, 0x18E3);
+  tft.drawString("LOAD " + pcMetricText(pcMetrics.cpuUsage, "%"), 18, 110, 1);
+  tft.drawString("LOAD " + pcMetricText(pcMetrics.gpuUsage, "%"), 132, 110, 1);
+
+  tft.setTextColor(0xC618, TFT_BLACK);
+  tft.drawString("RAM", 12, 145, 2);
+  tft.drawString("BATTERY", 124, 145, 2);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.drawString(pcMetricText(pcMetrics.ramUsage, "%"), 12, 166, 4);
+  tft.drawString(pcMetricText(pcMetrics.batteryPercentage, "%"), 124, 166, 4);
+  tft.setTextColor(0x8410, TFT_BLACK);
+  tft.drawString(pcMetrics.charging ? "CHARGING" : "", 124, 204, 1);
+  tft.drawString(strcmp(pcMetrics.telemetryState, "unavailable") == 0 ? "RUN WINDOWS AGENT" : "LOCAL SENSOR DATA", 12, 220, 1);
+}
+
 void renderCurrentTheme()
 {
   if (strcmp(deviceConfig.theme, "Editorial Weather Clock") == 0)
@@ -1838,6 +1962,10 @@ void renderCurrentTheme()
            strcmp(deviceConfig.theme, "Notifications & Diagnostics") == 0)
   {
     renderThemeFeatureCard();
+  }
+  else if (strcmp(deviceConfig.theme, "PC Hardware Monitor") == 0)
+  {
+    renderThemePcMonitor();
   }
   else
   {
@@ -1893,6 +2021,12 @@ void handleApiSettingsGet()
   doc["display"]["autoSwitch"] = deviceConfig.autoSwitch;
   doc["display"]["switchInterval"] = deviceConfig.switchInterval;
   doc["weather"]["city"] = deviceConfig.city;
+  doc["weather"]["apiKeyConfigured"] = strlen(deviceConfig.weatherApiKey) > 0;
+  doc["weather"]["temperature"] = weatherCache.temp;
+  doc["weather"]["humidity"] = weatherCache.humidity;
+  doc["weather"]["condition"] = weatherCache.condition;
+  doc["weather"]["windSpeed"] = weatherCache.windSpeed;
+  doc["weather"]["sunset"] = weatherCache.sunset;
   doc["weather"]["tempUnit"] = deviceConfig.tempUnit;
   doc["weather"]["windSpeedUnit"] = deviceConfig.windUnit;
   doc["weather"]["pressureUnit"] = deviceConfig.pressureUnit;
@@ -1984,6 +2118,16 @@ void handleApiSettingsPost()
   {
     strlcpy(deviceConfig.city, doc["weather"]["city"], sizeof(deviceConfig.city));
   }
+  if (doc["weather"]["apiKey"].is<const char *>())
+  {
+    const char *key = doc["weather"]["apiKey"];
+    if (strlen(key) > 0 && strstr(key, "••") == nullptr)
+      strlcpy(deviceConfig.weatherApiKey, key, sizeof(deviceConfig.weatherApiKey));
+  }
+  if (doc["weather"]["updateInterval"].is<int>())
+  {
+    deviceConfig.updateInterval = constrain((int)doc["weather"]["updateInterval"], 5, 120);
+  }
   if (doc["prayer"]["city"].is<const char *>())
   {
     strlcpy(deviceConfig.city, doc["prayer"]["city"], sizeof(deviceConfig.city));
@@ -2035,6 +2179,16 @@ void handleApiSettingsPost()
   {
     lastPrayerAttemptMillis = 0;
     lastPrayerSyncMillis = 0;
+  }
+
+  if (doc["weather"].is<JsonObject>())
+  {
+    weatherCache.temp = -1;
+    weatherCache.humidity = -1;
+    weatherCache.windSpeed = -1;
+    strlcpy(weatherCache.condition, "Unavailable", sizeof(weatherCache.condition));
+    strlcpy(weatherCache.sunset, "--", sizeof(weatherCache.sunset));
+    lastWeatherAttemptMillis = 0;
   }
 
   saveConfig();
@@ -2237,6 +2391,85 @@ void handleApiTokensPost()
   server.send(200, "application/json", "{\"success\":true,\"message\":\"Tokens updated.\"}");
 }
 
+void sendPcMetric(JsonObject object, const char *key, float value)
+{
+  if (value < 0)
+    object[key] = nullptr;
+  else
+    object[key] = value;
+}
+
+void handleApiPcMetricsGet()
+{
+  JsonDocument doc;
+  doc["version"] = 1;
+  doc["hostname"] = pcMetrics.hostname;
+  doc["telemetryState"] = pcMetrics.telemetryState;
+  doc["observedAt"] = pcMetrics.observedAt;
+  JsonObject cpu = doc["cpu"].to<JsonObject>();
+  sendPcMetric(cpu, "temperature", pcMetrics.cpuTemperature);
+  sendPcMetric(cpu, "usage", pcMetrics.cpuUsage);
+  JsonObject gpu = doc["gpu"].to<JsonObject>();
+  sendPcMetric(gpu, "temperature", pcMetrics.gpuTemperature);
+  sendPcMetric(gpu, "usage", pcMetrics.gpuUsage);
+  sendPcMetric(gpu, "memoryUsage", pcMetrics.gpuMemoryUsage);
+  JsonObject memory = doc["memory"].to<JsonObject>();
+  sendPcMetric(memory, "usage", pcMetrics.ramUsage);
+  JsonObject battery = doc["battery"].to<JsonObject>();
+  sendPcMetric(battery, "percentage", pcMetrics.batteryPercentage);
+  if (pcMetrics.batteryPercentage < 0)
+    battery["charging"] = nullptr;
+  else
+    battery["charging"] = pcMetrics.charging;
+
+  String res;
+  serializeJson(doc, res);
+  server.send(200, "application/json", res);
+}
+
+void handleApiPcMetricsPost()
+{
+  if (!server.hasArg("plain"))
+  {
+    server.send(400, "application/json", "{\"error\":\"Missing body\"}");
+    return;
+  }
+  String body = server.arg("plain");
+  if (body.length() > 2500)
+  {
+    server.send(413, "application/json", "{\"error\":\"Metrics payload too large\"}");
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, body) != DeserializationError::Ok)
+  {
+    server.send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
+    return;
+  }
+
+  PcMetrics next;
+  if (doc["hostname"].is<const char *>())
+    strlcpy(next.hostname, doc["hostname"], sizeof(next.hostname));
+  if (doc["telemetryState"].is<const char *>())
+    strlcpy(next.telemetryState, doc["telemetryState"], sizeof(next.telemetryState));
+  if (doc["observedAt"].is<unsigned long>() || doc["observedAt"].is<long>())
+    next.observedAt = doc["observedAt"].as<unsigned long>();
+  if (!doc["cpu"]["temperature"].isNull()) next.cpuTemperature = doc["cpu"]["temperature"].as<float>();
+  if (!doc["cpu"]["usage"].isNull()) next.cpuUsage = constrain(doc["cpu"]["usage"].as<float>(), 0, 100);
+  if (!doc["gpu"]["temperature"].isNull()) next.gpuTemperature = doc["gpu"]["temperature"].as<float>();
+  if (!doc["gpu"]["usage"].isNull()) next.gpuUsage = constrain(doc["gpu"]["usage"].as<float>(), 0, 100);
+  if (!doc["gpu"]["memoryUsage"].isNull()) next.gpuMemoryUsage = constrain(doc["gpu"]["memoryUsage"].as<float>(), 0, 100);
+  if (!doc["memory"]["usage"].isNull()) next.ramUsage = constrain(doc["memory"]["usage"].as<float>(), 0, 100);
+  if (!doc["battery"]["percentage"].isNull()) next.batteryPercentage = constrain(doc["battery"]["percentage"].as<float>(), 0, 100);
+  if (doc["battery"]["charging"].is<bool>()) next.charging = doc["battery"]["charging"];
+
+  pcMetrics = next;
+  pcMetrics.lastSyncMillis = millis();
+  if (strcmp(deviceConfig.theme, "PC Hardware Monitor") == 0)
+    renderCurrentTheme();
+  server.send(200, "application/json", "{\"success\":true,\"message\":\"PC metrics updated.\"}");
+}
+
 void handleApiSystemReset()
 {
   if (LittleFS.exists("/config.json"))
@@ -2311,6 +2544,8 @@ void setup()
   server.on("/api/settings", HTTP_POST, handleApiSettingsPost);
   server.on("/api/tokens", HTTP_GET, handleApiTokensGet);
   server.on("/api/tokens", HTTP_POST, handleApiTokensPost);
+  server.on("/api/pc-metrics", HTTP_GET, handleApiPcMetricsGet);
+  server.on("/api/pc-metrics", HTTP_POST, handleApiPcMetricsPost);
   server.on("/api/wifi/scan", HTTP_GET, handleApiWifiScan);
   server.on("/api/wifi/connect", HTTP_POST, handleApiWifiConnect);
 
@@ -2397,6 +2632,16 @@ void loop()
     }
   }
 
+  bool weatherDue = lastWeatherAttemptMillis == 0 || nowMillis - lastWeatherAttemptMillis >= (unsigned long)max(5, deviceConfig.updateInterval) * 60000UL;
+  if (weatherDue && WiFi.status() == WL_CONNECTED)
+  {
+    lastWeatherAttemptMillis = nowMillis;
+    fetchWeather();
+    if (strcmp(deviceConfig.theme, "Weather & Prayer Station") == 0 ||
+        strcmp(deviceConfig.theme, "Editorial Weather Clock") == 0)
+      renderCurrentTheme();
+  }
+
   // Dynamic Theme Looping: automatically rotate themes sequentially
   if (deviceConfig.autoSwitch)
   {
@@ -2417,6 +2662,13 @@ void loop()
     {
       renderCurrentTheme();
     }
+  }
+
+  if (pcMetrics.lastSyncMillis > 0 && strcmp(pcMetrics.telemetryState, "live") == 0 && (millis() - pcMetrics.lastSyncMillis > 15000))
+  {
+    strlcpy(pcMetrics.telemetryState, "stale", sizeof(pcMetrics.telemetryState));
+    if (strcmp(deviceConfig.theme, "PC Hardware Monitor") == 0)
+      renderCurrentTheme();
   }
 
   bool prayerWeatherTheme = strcmp(deviceConfig.theme, "Weather & Prayer Station") == 0;

@@ -15,12 +15,18 @@ const themes = [
   "Now Playing",
   "Focus Timer",
   "Notifications & Diagnostics",
+  "PC Hardware Monitor",
 ];
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (character) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[character]);
+}
+
+function liveWeatherValue(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : null;
 }
 
 function updateTokenControls(tokens) {
@@ -170,6 +176,9 @@ function renderThemeSimulation(state) {
   const dateStr = formatDatePreview(state.time.dateFormat);
   const calendarDates = formatCalendarDates(d);
   const theme = state.display.theme;
+  const weatherTemperature = liveWeatherValue(state.weather.temperature);
+  const weatherHumidity = liveWeatherValue(state.weather.humidity);
+  const weatherWind = liveWeatherValue(state.weather.windSpeed);
 
   if (theme === "Analog Calendar Clock") {
     return `<div class="screen-inner theme-sim-analog-calendar" style="display: flex; flex-direction: column; justify-content: space-between; height: 100%; padding: 8px 10px; background: #030712; color: #f8fafc; box-sizing: border-box;">
@@ -204,6 +213,27 @@ function renderThemeSimulation(state) {
       <div class="feature-row"><span>SSID</span><b>${escapeHtml(state.network.ssid)}</b></div>
       <div class="feature-row"><span>IP</span><b>${escapeHtml(state.device.ip)}</b></div>
       <div class="feature-row"><span>UPTIME</span><b>${escapeHtml(state.device.uptime)}</b></div>
+    </div>`;
+  }
+
+  if (theme === "PC Hardware Monitor") {
+    const pc = state.pcMetrics || {};
+    const cpu = pc.cpu || {};
+    const gpu = pc.gpu || {};
+    const memory = pc.memory || {};
+    const battery = pc.battery || {};
+    const value = (number, suffix = "") => number == null ? "N/A" : `${Number(number).toFixed(1)}${suffix}`;
+    const live = pc.telemetryState === "live";
+    return `<div class="screen-inner feature-theme pc-hardware-theme" role="status" aria-live="polite">
+      <div class="feature-kicker">PC HARDWARE <span class="tag-badge">${live ? "LIVE" : "OFFLINE"}</span></div>
+      <div class="feature-row"><span>Computer</span><b>${escapeHtml(pc.hostname || "No computer")}</b></div>
+      <div class="pc-metric-grid">
+        <div class="pc-metric-card"><span>CPU</span><strong>${value(cpu.temperature, "°C")}</strong><small>LOAD ${value(cpu.usage, "%")}</small></div>
+        <div class="pc-metric-card"><span>GPU</span><strong>${value(gpu.temperature, "°C")}</strong><small>LOAD ${value(gpu.usage, "%")}</small></div>
+        <div class="pc-metric-card"><span>RAM</span><strong>${value(memory.usage, "%")}</strong><small>${memory.usedGB == null ? "N/A" : `${Number(memory.usedGB).toFixed(1)} GB USED`}</small></div>
+        <div class="pc-metric-card"><span>BATTERY</span><strong>${value(battery.percentage, "%")}</strong><small>${battery.charging == null ? "N/A" : battery.charging ? "CHARGING" : "ON BATTERY"}</small></div>
+      </div>
+      <div class="feature-row"><span>Sensor state</span><b>${live ? "LOCAL SENSOR DATA" : "RUN WINDOWS AGENT"}</b></div>
     </div>`;
   }
 
@@ -251,9 +281,9 @@ function renderThemeSimulation(state) {
         <div class="sim-editorial-hero">
           <div class="anim-sun" style="width: 32px; height: 32px; border-radius: 50%; background: #fda000; border: 2px solid #fc0000; flex-shrink: 0;"></div>
           <div>
-            <div style="font-size: 20px; font-weight: 800; line-height: 1.1; color: #fff;">--<span style="font-size: 12px; color: #94a3b8;">${state.weather.tempUnit}</span></div>
-            <div style="font-size: 9px; color: #cbd5e1;">${state.weather.city} · Clear Sky</div>
-            <div style="font-size: 8px; color: #38bdf8;">HUM 64% · 1013hPa</div>
+            <div style="font-size: 20px; font-weight: 800; line-height: 1.1; color: #fff;">${weatherTemperature == null ? "N/A" : weatherTemperature}<span style="font-size: 12px; color: #94a3b8;">${state.weather.tempUnit}</span></div>
+            <div style="font-size: 9px; color: #cbd5e1;">${state.weather.city} · ${state.weather.condition || "Unavailable"}</div>
+            <div style="font-size: 8px; color: #38bdf8;">HUM ${weatherHumidity == null ? "N/A" : weatherHumidity} · WIND ${weatherWind == null ? "N/A" : weatherWind}</div>
           </div>
         </div>
       </div>
@@ -829,8 +859,8 @@ function renderThemeSimulation(state) {
 
       <!-- Weather Condition Row -->
       <div style="display: flex; justify-content: space-between; align-items: baseline; font-size: 11px; font-weight: 800; margin-top: 4px; padding: 0 2px;">
-        <span style="color: #ffffff;">${state.weather.condition || "Broken clouds"}</span>
-        <span style="color: #fde047;">${state.weather.temperature || "28"}°${state.weather.tempUnit || "C"}</span>
+        <span style="color: #ffffff;">${state.weather.condition || "Unavailable"}</span>
+        <span style="color: #fde047;">${weatherTemperature == null ? "N/A" : `${weatherTemperature}°${state.weather.tempUnit || "C"}`}</span>
       </div>
 
       <!-- Divider -->
@@ -840,15 +870,15 @@ function renderThemeSimulation(state) {
       <div class="sim-telemetry-row" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; text-align: center; padding-bottom: 2px;">
         <div class="sim-tele-item">
           <div class="sim-tele-label" style="font-size: 8px; color: #f87171; font-weight: 800; margin-bottom: 1px;">TEMP</div>
-          <div class="sim-tele-val" style="font-size: 11px; color: #fde047; font-weight: 800;">${state.weather.temperature || "28"}°${state.weather.tempUnit || "C"}</div>
+          <div class="sim-tele-val" style="font-size: 11px; color: #fde047; font-weight: 800;">${weatherTemperature == null ? "N/A" : `${weatherTemperature}°${state.weather.tempUnit || "C"}`}</div>
         </div>
         <div class="sim-tele-item">
           <div class="sim-tele-label" style="font-size: 8px; color: #38bdf8; font-weight: 800; margin-bottom: 1px;">HUMIDITY</div>
-          <div class="sim-tele-val" style="font-size: 11px; color: #4ade80; font-weight: 800;">64%</div>
+          <div class="sim-tele-val" style="font-size: 11px; color: #4ade80; font-weight: 800;">${weatherHumidity == null ? "N/A" : `${weatherHumidity}%`}</div>
         </div>
         <div class="sim-tele-item">
           <div class="sim-tele-label" style="font-size: 8px; color: #fb923c; font-weight: 800; margin-bottom: 1px;">SUNSET</div>
-          <div class="sim-tele-val" style="font-size: 11px; color: #fde047; font-weight: 800;">${formatTime12(state.prayer.timings.sunset || "17:27", is12h)}</div>
+          <div class="sim-tele-val" style="font-size: 11px; color: #fde047; font-weight: 800;">${formatTime12(state.weather.sunset || state.prayer.timings.sunset || "--", is12h)}</div>
         </div>
       </div>
     </div>
@@ -1180,15 +1210,15 @@ function weatherContent(state) {
       <div class="input-grid">
         <div>
           <label for="weather-city">City Name</label>
-          <input id="weather-city" type="text" value="${state.weather.city}" class="text-input" />
+          <input id="weather-city" type="text" value="${escapeHtml(state.weather.city)}" class="text-input" data-weatherfield="city" />
         </div>
         <div>
           <label for="weather-city-id">City ID (Optional)</label>
-          <input id="weather-city-id" type="text" value="${state.weather.cityId}" class="text-input" />
+          <input id="weather-city-id" type="text" value="${escapeHtml(state.weather.cityId)}" class="text-input" data-weatherfield="cityId" />
         </div>
         <div>
           <label for="weather-interval">Update Interval (Minutes)</label>
-          <input id="weather-interval" type="number" min="5" max="180" value="${state.weather.updateInterval}" class="text-input" />
+          <input id="weather-interval" type="number" min="5" max="180" value="${state.weather.updateInterval}" class="text-input" data-weatherfield="updateInterval" />
         </div>
       </div>
     </section>
@@ -1201,14 +1231,14 @@ function weatherContent(state) {
       <div class="input-grid">
         <div>
           <label for="unit-temp">Temperature</label>
-          <select id="unit-temp" class="select-input">
+          <select id="unit-temp" class="select-input" data-weatherfield="tempUnit">
             <option value="°C"${state.weather.tempUnit === "°C" ? " selected" : ""}>Celsius (°C)</option>
             <option value="°F"${state.weather.tempUnit === "°F" ? " selected" : ""}>Fahrenheit (°F)</option>
           </select>
         </div>
         <div>
           <label for="unit-wind">Wind Speed</label>
-          <select id="unit-wind" class="select-input">
+          <select id="unit-wind" class="select-input" data-weatherfield="windSpeedUnit">
             <option value="m/s"${state.weather.windSpeedUnit === "m/s" ? " selected" : ""}>Meters/second (m/s)</option>
             <option value="km/h"${state.weather.windSpeedUnit === "km/h" ? " selected" : ""}>Kilometers/hour (km/h)</option>
             <option value="mph"${state.weather.windSpeedUnit === "mph" ? " selected" : ""}>Miles/hour (mph)</option>
@@ -1216,7 +1246,7 @@ function weatherContent(state) {
         </div>
         <div>
           <label for="unit-pressure">Atmospheric Pressure</label>
-          <select id="unit-pressure" class="select-input">
+          <select id="unit-pressure" class="select-input" data-weatherfield="pressureUnit">
             <option value="hPa"${state.weather.pressureUnit === "hPa" ? " selected" : ""}>hPa</option>
             <option value="kPa"${state.weather.pressureUnit === "kPa" ? " selected" : ""}>kPa</option>
             <option value="mmHg"${state.weather.pressureUnit === "mmHg" ? " selected" : ""}>mmHg</option>
@@ -1234,11 +1264,11 @@ function weatherContent(state) {
       <div class="input-grid">
         <div class="col-span-2">
           <label for="weather-api-key">Weather API Key</label>
-          <input id="weather-api-key" type="password" value="${state.weather.apiKey}" class="text-input font-mono" />
+          <input id="weather-api-key" type="password" value="${escapeHtml(state.weather.apiKey)}" class="text-input font-mono" data-weatherfield="apiKey" />
         </div>
         <div class="col-span-2">
           <label for="forecast-api-key">Forecast API Key (Optional)</label>
-          <input id="forecast-api-key" type="password" placeholder="Leave empty to use standard API" value="${state.weather.forecastApiKey}" class="text-input font-mono" />
+          <input id="forecast-api-key" type="password" placeholder="Leave empty to use standard API" value="${escapeHtml(state.weather.forecastApiKey)}" class="text-input font-mono" data-weatherfield="forecastApiKey" />
         </div>
       </div>
       <div class="action-footer mt-6">
@@ -1862,6 +1892,13 @@ if (typeof document !== "undefined") {
         }
         updateTokenControls(state.tokens);
       }
+      const livePcMetrics = await api.getPcMetrics();
+      if (livePcMetrics && JSON.stringify(livePcMetrics) !== JSON.stringify(state.pcMetrics)) {
+        state = { ...state, pcMetrics: livePcMetrics };
+        document.querySelectorAll(".screen-frame").forEach((frame) => {
+          frame.innerHTML = renderThemeSimulation(state);
+        });
+      }
     }, 2500);
   }
 
@@ -2133,6 +2170,13 @@ if (typeof document !== "undefined") {
         value: event.target.value,
       });
       render();
+      return;
+    }
+
+    if (event.target.dataset.weatherfield) {
+      const field = event.target.dataset.weatherfield;
+      const value = field === "updateInterval" ? Math.min(180, Math.max(5, Number(event.target.value) || 20)) : event.target.value;
+      state = reduce(state, { type: "set-weather-field", field, value });
       return;
     }
 

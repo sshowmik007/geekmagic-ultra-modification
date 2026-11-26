@@ -9,6 +9,57 @@ import companion
 
 
 class CodexTelemetryTests(unittest.TestCase):
+    def test_hardware_metrics_are_read_as_live_when_timestamp_is_fresh(self):
+        payload = {
+            "version": 1,
+            "timestamp": time.time(),
+            "cpu": {"temperature": 54.2},
+            "gpu": {"temperature": 48.3},
+            "memory": {"usage": 61.9},
+            "battery": {"percentage": 85.0},
+        }
+        response = mock.MagicMock()
+        response.read.return_value = json.dumps(payload).encode("utf-8")
+        response.__enter__.return_value = response
+        with mock.patch("urllib.request.urlopen", return_value=response) as opener:
+            result = companion.read_hardware_metrics({
+                "hardware_url": "http://host.docker.internal:8787",
+                "hardware_token": "secret",
+                "hardware_freshness_timeout_sec": 10,
+            })
+        self.assertEqual(result["telemetryState"], "live")
+        self.assertEqual(result["pcMetrics"]["cpu"]["temperature"], 54.2)
+        request = opener.call_args.args[0]
+        self.assertEqual(request.headers["X-smalltv-hardware-token"], "secret")
+
+    def test_hardware_metrics_return_unavailable_for_timeout_or_old_timestamp(self):
+        old_payload = {"version": 1, "timestamp": time.time() - 120}
+        response = mock.MagicMock()
+        response.read.return_value = json.dumps(old_payload).encode("utf-8")
+        response.__enter__.return_value = response
+        with mock.patch("urllib.request.urlopen", return_value=response):
+            result = companion.read_hardware_metrics({
+                "hardware_url": "http://127.0.0.1:8787",
+                "hardware_freshness_timeout_sec": 10,
+            })
+        self.assertEqual(result["telemetryState"], "unavailable")
+        self.assertIsNone(result["pcMetrics"])
+
+        with mock.patch("urllib.request.urlopen", side_effect=TimeoutError()):
+            result = companion.read_hardware_metrics({"hardware_url": "http://127.0.0.1:8787"})
+        self.assertEqual(result["telemetryState"], "unavailable")
+
+    def test_pc_metrics_are_pushed_to_the_separate_device_endpoint(self):
+        response = mock.MagicMock()
+        response.status = 200
+        response.__enter__.return_value = response
+        payload = {"telemetryState": "unavailable", "observedAt": None}
+        with mock.patch("urllib.request.urlopen", return_value=response) as opener:
+            self.assertTrue(companion.push_pc_metrics("192.168.0.82", payload))
+        request = opener.call_args.args[0]
+        self.assertEqual(request.full_url, "http://192.168.0.82/api/pc-metrics")
+        self.assertEqual(json.loads(request.data), payload)
+
     def test_gemini_aggregates_all_observed_tokens_without_fake_limit(self):
         with tempfile.TemporaryDirectory() as root:
             log_dir = os.path.join(root, "session", ".system_generated", "logs")
@@ -228,12 +279,18 @@ class CodexTelemetryTests(unittest.TestCase):
             "SMALLTV_BRIDGE_HOST": "0.0.0.0",
             "SMALLTV_BRIDGE_PORT": "4431",
             "SMALLTV_CODEX_HOME_DIR": "/data/codex",
+            "SMALLTV_HARDWARE_URL": "http://host.docker.internal:8787",
+            "SMALLTV_HARDWARE_TOKEN": "hardware-secret",
+            "SMALLTV_HARDWARE_REFRESH_SEC": "2",
         }, clear=False):
             cfg = companion.load_config()
         self.assertEqual(cfg["smalltv_ip"], "192.168.1.50")
         self.assertEqual(cfg["bridge_host"], "0.0.0.0")
         self.assertEqual(cfg["bridge_port"], 4431)
         self.assertEqual(cfg["codex_home_dir"], "/data/codex")
+        self.assertEqual(cfg["hardware_url"], "http://host.docker.internal:8787")
+        self.assertEqual(cfg["hardware_token"], "hardware-secret")
+        self.assertEqual(cfg["hardware_refresh_sec"], 2.0)
 
 
 if __name__ == "__main__":

@@ -29,6 +29,10 @@ services:
       SMALLTV_ANTIGRAVITY_DAEMON_DIR: /data/gemini/antigravity/daemon
       SMALLTV_ANTIGRAVITY_HUB_PORT: ${SMALLTV_ANTIGRAVITY_HUB_PORT:-}
       SMALLTV_ANTIGRAVITY_CSRF_TOKEN: ${SMALLTV_ANTIGRAVITY_CSRF_TOKEN:-}
+      SMALLTV_HARDWARE_URL: ${SMALLTV_HARDWARE_URL:-http://host.docker.internal:8787}
+      SMALLTV_HARDWARE_TOKEN: ${SMALLTV_HARDWARE_TOKEN:-}
+      SMALLTV_HARDWARE_REFRESH_SEC: ${SMALLTV_HARDWARE_REFRESH_SEC:-2}
+      SMALLTV_HARDWARE_FRESHNESS_TIMEOUT_SEC: ${SMALLTV_HARDWARE_FRESHNESS_TIMEOUT_SEC:-10}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # Do not change 127.0.0.1 to 0.0.0.0 unless LAN clients should reach the bridge.

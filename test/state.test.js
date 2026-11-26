@@ -11,6 +11,15 @@ test("initial state identifies its device data as sample data", () => {
   assert.equal(state.device.isSample, false);
 });
 
+test("initial state keeps PC metrics unavailable until the hardware agent responds", () => {
+  const state = createInitialState();
+  assert.equal(state.pcMetrics.telemetryState, "unavailable");
+  assert.equal(state.pcMetrics.cpu.temperature, null);
+  assert.equal(state.pcMetrics.gpu.temperature, null);
+  assert.equal(state.pcMetrics.memory.usage, null);
+  assert.equal(state.pcMetrics.battery.percentage, null);
+});
+
 test("brightness stays within the visible 0 to 100 range", () => {
   const state = createInitialState();
 

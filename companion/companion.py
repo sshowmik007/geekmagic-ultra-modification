@@ -37,6 +37,10 @@ DEFAULT_CONFIG = {
     "antigravity_daemon_dir": "",
     "antigravity_hub_port": "",
     "antigravity_csrf_token": "",
+    "hardware_url": "http://host.docker.internal:8787",
+    "hardware_token": "",
+    "hardware_refresh_sec": 2,
+    "hardware_freshness_timeout_sec": 10,
 }
 
 _PLUGIN_EVENTS = {}
@@ -190,18 +194,58 @@ def load_config():
         "antigravity_daemon_dir": os.getenv("SMALLTV_ANTIGRAVITY_DAEMON_DIR"),
         "antigravity_hub_port": os.getenv("SMALLTV_ANTIGRAVITY_HUB_PORT"),
         "antigravity_csrf_token": os.getenv("SMALLTV_ANTIGRAVITY_CSRF_TOKEN"),
+        "hardware_url": os.getenv("SMALLTV_HARDWARE_URL"),
+        "hardware_token": os.getenv("SMALLTV_HARDWARE_TOKEN"),
+        "hardware_refresh_sec": os.getenv("SMALLTV_HARDWARE_REFRESH_SEC"),
+        "hardware_freshness_timeout_sec": os.getenv("SMALLTV_HARDWARE_FRESHNESS_TIMEOUT_SEC"),
     }
     for key, value in env_values.items():
         if value in (None, ""):
             continue
-        if key in {"push_interval_sec", "freshness_timeout_sec", "bridge_port"}:
+        if key in {"push_interval_sec", "freshness_timeout_sec", "bridge_port", "hardware_refresh_sec", "hardware_freshness_timeout_sec"}:
             try:
-                value = int(value)
+                value = float(value) if "hardware_" in key and "timeout" not in key else int(value)
             except ValueError:
                 print(f"[Warning] Ignoring invalid integer environment value for {key}", flush=True)
                 continue
         cfg[key] = value
     return cfg
+
+
+def _unavailable_hardware_metrics():
+    return {
+        "pcMetrics": None,
+        "telemetryState": "unavailable",
+        "observedAt": None,
+        "sourceLabel": "Windows hardware agent unavailable",
+    }
+
+
+def read_hardware_metrics(cfg):
+    url = str(cfg.get("hardware_url") or "").rstrip("/")
+    if not url:
+        return _unavailable_hardware_metrics()
+    headers = {"Accept": "application/json"}
+    if cfg.get("hardware_token"):
+        headers["X-SmallTV-Hardware-Token"] = str(cfg["hardware_token"])
+    request = urllib.request.Request(f"{url}/api/v1/metrics", headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=3) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        if not isinstance(payload, dict):
+            return _unavailable_hardware_metrics()
+        observed_at = float(payload.get("timestamp"))
+        freshness = max(1, float(cfg.get("hardware_freshness_timeout_sec", 10)))
+        if time.time() - observed_at > freshness:
+            return _unavailable_hardware_metrics()
+        return {
+            "pcMetrics": payload,
+            "telemetryState": "live",
+            "observedAt": observed_at,
+            "sourceLabel": "Windows hardware agent",
+        }
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return _unavailable_hardware_metrics()
 
 def format_countdown(epoch_sec):
     if not epoch_sec:
@@ -815,6 +859,22 @@ def push_telemetry(ip, payload):
     except Exception:
         return False
 
+
+def push_pc_metrics(ip, payload):
+    url = f"http://{ip}/api/pc-metrics"
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json", "User-Agent": "SmallTV-Companion/2.0"},
+        method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
 def main():
     parser = argparse.ArgumentParser(description="SmallTV-Ultra Dynamic AI Telemetry Companion")
     parser.add_argument("--ip", help="SmallTV device IP address (e.g. 192.168.0.198)")
@@ -907,6 +967,14 @@ def main():
             }
 
             ok = push_telemetry(ip, payload)
+            hardware = read_hardware_metrics(cfg)
+            pc_payload = hardware.get("pcMetrics") or {
+                "telemetryState": "unavailable",
+                "observedAt": None,
+            }
+            pc_payload["telemetryState"] = hardware.get("telemetryState", "unavailable")
+            pc_payload["observedAt"] = hardware.get("observedAt")
+            push_pc_metrics(ip, pc_payload)
             t_str = time.strftime("%H:%M:%S")
             state_tag = f"[{agent_state}]"
             prov_model = f"{provider or 'No provider'} ({model or 'model unavailable'})"

@@ -4,6 +4,8 @@ A complete, production-grade custom firmware and responsive web control dashboar
 
 Featuring **True Inky Black IPS display rendering**, **7 selectable high-contrast themes**, **Islamic Prayer Times (AlAdhan API integration)**, **12h/24h clock and date format organizer**, **captive portal Wi-Fi manager**, and **direct in-browser OTA updates**.
 
+The optional **PC Hardware Monitor** feature reads local Windows CPU, GPU, RAM, and battery metrics through the native `companion/hardware_agent.py` process and relays them through the existing Docker companion. See [docs/pc-hardware-monitor.md](docs/pc-hardware-monitor.md).
+
 > 🛠️ **Build & Environment Setup Guide:** See [docs/BUILD_GUIDE.md](docs/BUILD_GUIDE.md) for required software, dependencies, and step-by-step compilation instructions.
 
 ---
@@ -19,7 +21,7 @@ Featuring **True Inky Black IPS display rendering**, **7 selectable high-contras
 1. **Weather & Prayer Station (Theme 1)**:
    - Dynamic real-time clock (12-Hour with AM/PM pill indicator or 24-Hour) with kinetic blinking colons.
    - Configurable regional date string (e.g. `24 Oct . Fri`).
-   - Location weather header (Dhaka / Custom location).
+   - Location weather header (Dhaka / Custom location; live OpenWeather data when an API key is configured).
    - Real-time network status tag (`ONLINE` in green or `192.168.4.1` in orange when in AP setup mode).
    - Stylized golden sun and soft cloud illustration.
    - **5-Waqt Salah Grid Strip**: Displays Fajr, Dhuhr, Asr, Maghrib, and Isha in clean 12-Hour format with a highlighted pill badge dynamically tracking the upcoming prayer (Dhuhr, Asr, Maghrib, Isha, Fajr).
@@ -88,6 +90,23 @@ docker logs -f geekmagic-ultra-modification-smalltv-collector-1
 docker compose -f docker-compose.yml -f docker-compose.local-files.yml down
 ```
 
+The AI-token collector command above is unchanged. The PC Hardware Monitor adds a separate native Windows sensor process because Docker cannot read Windows hardware sensors directly:
+
+```powershell
+# Terminal 1: keep the Windows sensor agent running
+$hardwareToken = (Select-String -Path .env -Pattern '^SMALLTV_HARDWARE_TOKEN=').Line.Split('=',2)[1]
+py companion/hardware_agent.py --host 127.0.0.1 --port 8787 --token $hardwareToken
+
+# Terminal 2: start or rebuild the existing Docker collector
+docker compose up -d --build
+```
+
+The setup script writes `SMALLTV_HARDWARE_URL`, `SMALLTV_HARDWARE_TOKEN`, refresh interval, and freshness timeout to `.env`. The Docker companion uses that token only for the hardware-agent request; the existing AI bridge token and provider flow remain intact.
+
+### Live Weather Setup
+
+Weather is fetched directly by the ESP8266 from OpenWeatherMap; Docker is not involved. Open the device dashboard at `http://<SMALLTV_IP>/#weather`, enter the real API key (not the masked dots), set the city, and click **Save Weather Settings**. If the key or network is unavailable, the device displays `N/A` rather than fabricated values.
+
 ### ⚙️ What To Do When Device IP or Wi-Fi Changes
 If your router assigns a new IP address to your SmallTV, or you move to another network:
 
@@ -116,6 +135,10 @@ If your router assigns a new IP address to your SmallTV, or you move to another 
 | `SMALLTV_BRIDGE_TOKEN` | 32-byte hex security token for `/provider-event` bridge | *(Generated)* |
 | `SMALLTV_ANTIGRAVITY_HUB_PORT` | Port of running Antigravity Language Server hub | *(Auto-detected)* |
 | `SMALLTV_ANTIGRAVITY_CSRF_TOKEN` | CSRF token of running Antigravity Language Server | *(Auto-detected)* |
+| `SMALLTV_HARDWARE_URL` | Native Windows hardware-agent URL used by Docker | `http://host.docker.internal:8787` |
+| `SMALLTV_HARDWARE_TOKEN` | Token sent to the native hardware agent | *(Same generated token)* |
+| `SMALLTV_HARDWARE_REFRESH_SEC` | Hardware polling interval | `2` |
+| `SMALLTV_HARDWARE_FRESHNESS_TIMEOUT_SEC` | Age after which hardware data becomes unavailable | `10` |
 
 ### Native Windows Execution (Without Docker)
 If you prefer running natively on Windows without Docker:

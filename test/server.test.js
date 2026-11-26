@@ -1,6 +1,7 @@
 process.env.NODE_ENV = "test";
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createServer } from "../server.js";
 
 test("server API endpoints return expected responses", async (t) => {
@@ -29,6 +30,15 @@ test("server API endpoints return expected responses", async (t) => {
     assert.ok(data.display);
     assert.ok(data.weather);
     assert.ok(data.time);
+  }
+
+  // 2b. GET /api/pc-metrics
+  {
+    const res = await fetch(`${baseUrl}/api/pc-metrics`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.telemetryState, "unavailable");
+    assert.equal(data.cpu.temperature, null);
   }
 
   // 3. POST /api/settings
@@ -82,4 +92,22 @@ test("server API endpoints return expected responses", async (t) => {
     const res = await fetch(`${baseUrl}/api/unknown`);
     assert.equal(res.status, 404);
   }
+});
+
+test("firmware declares the bounded PC metrics API", () => {
+  const source = fs.readFileSync(new URL("../firmware/src/main.cpp", import.meta.url), "utf8");
+  assert.match(source, /\/api\/pc-metrics/);
+  assert.match(source, /struct PcMetrics/);
+});
+
+test("firmware has a real weather provider path", () => {
+  const source = fs.readFileSync(new URL("../firmware/src/main.cpp", import.meta.url), "utf8");
+  assert.match(source, /void fetchWeather\(\)/);
+  assert.match(source, /api\.openweathermap\.org\/data\/2\.5\/weather/);
+});
+
+test("weather form sends the entered API key instead of the masked placeholder", () => {
+  const source = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  assert.match(source, /data-weatherfield="apiKey"/);
+  assert.match(source, /set-weather-field/);
 });
